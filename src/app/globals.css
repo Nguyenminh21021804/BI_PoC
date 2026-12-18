@@ -1,0 +1,17 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --aped-bg: #f5f7fb;
+  --aped-primary: #002c8c;
+  --aped-primary-light: #3972ec;
+  --aped-accent: #f79108;
+}
+
+body {
+  background-color: var(--aped-bg);
+  color: #0f172a;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    sans-serif;
+}
