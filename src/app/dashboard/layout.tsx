@@ -81,11 +81,6 @@ export default function DashboardLayout({
       <main className="flex-1 mx-auto w-full max-w-[1440px] px-4 py-5 sm:px-6">
         {children}
       </main>
-
-      <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
-        Hệ thống theo dõi sức khỏe doanh nghiệp — Clone UX/UI PoC (Dữ liệu proxy từ{" "}
-        <span className="font-medium text-slate-700">testskdn.dkkd.gov.vn</span>)
-      </footer>
     </div>
   );
 }

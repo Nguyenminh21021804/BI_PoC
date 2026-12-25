@@ -1,7 +1,15 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, GripVertical, Plus, Trash2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  GripVertical,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   BI_DIMS,
   BI_MEAS,
@@ -47,10 +55,18 @@ const PIE_COLORS = [
   "#0891B2",
   "#CA8A04",
   "#DB2777",
+  "#4F46E5",
+  "#0D9488",
+  "#65A30D",
+  "#9333EA",
+  "#E11D48",
+  "#0284C7",
+  "#D97706",
 ];
 const PIE_OTHER_COLOR = "#94A3B8";
 
 type TopKOption = 5 | 10 | 15 | "ALL";
+const PAGE_SIZE = 10;
 
 function describePieSlice(
   cx: number,
@@ -81,6 +97,7 @@ export function SelfServiceBiTab({
     null
   );
   const [topK, setTopK] = useState<TopKOption>(10);
+  const [page, setPage] = useState(1);
   const [tooltip, setTooltip] = useState<{
     x: number;
     y: number;
@@ -102,10 +119,15 @@ export function SelfServiceBiTab({
     res!.finalType !== "map" &&
     res!.finalType !== "line";
 
-  // Always clear hover tooltip when BI view/drill-down or topK changes
+  // Reset pagination & clear tooltip when BI view or topK changes
   useEffect(() => {
+    setPage(1);
     setTooltip(null);
   }, [bi, topK]);
+
+  useEffect(() => {
+    setTooltip(null);
+  }, [page]);
 
   const flashInvalid = (zone: "x" | "y" | "group") => {
     setInvalidZone(zone);
@@ -276,8 +298,74 @@ export function SelfServiceBiTab({
     const { dimX, mea, grp, items, groups, finalType } = result;
     const fmtM = (v: number) => (mea.agg === "AVG" ? fmtDec(v) : fmtInt(v));
 
+    const paginate = <T,>(list: T[]) => {
+      const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
+      const safePage = Math.min(page, totalPages);
+      const startIdx = (safePage - 1) * PAGE_SIZE;
+      const pageItems = list.slice(startIdx, startIdx + PAGE_SIZE);
+      return {
+        pageItems,
+        totalPages,
+        safePage,
+        startNum: list.length === 0 ? 0 : startIdx + 1,
+        endNum: startIdx + pageItems.length,
+        totalCount: list.length,
+      };
+    };
+
+    const renderPaginationBar = (p: ReturnType<typeof paginate>) => {
+      if (p.totalPages <= 1) return null;
+      return (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs">
+          <span className="text-slate-500">
+            Hiển thị{" "}
+            <b className="tabular-nums text-slate-800">
+              {p.startNum}–{p.endNum}
+            </b>{" "}
+            / <b className="tabular-nums text-slate-800">{p.totalCount}</b> bản
+            ghi (Trang {p.safePage}/{p.totalPages})
+          </span>
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              disabled={p.safePage <= 1}
+              onClick={() => setPage((cur) => Math.max(1, cur - 1))}
+              className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Trước
+            </button>
+            {Array.from({ length: p.totalPages }, (_, i) => i + 1).map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => setPage(n)}
+                className={`min-w-[28px] rounded-md border px-2 py-1 text-xs font-bold tabular-nums transition ${
+                  n === p.safePage
+                    ? "border-[#002C8C] bg-[#002C8C] text-white"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {n}
+              </button>
+            ))}
+            <button
+              type="button"
+              disabled={p.safePage >= p.totalPages}
+              onClick={() => setPage((cur) => Math.min(p.totalPages, cur + 1))}
+              className="inline-flex items-center gap-0.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              Sau
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      );
+    };
+
     if (finalType === "pivot") {
       const disp = topK === "ALL" ? items : items.slice(0, topK);
+      const pg = paginate(disp);
       const isTruncated = disp.length < items.length;
       const grand =
         mea.agg === "AVG"
@@ -285,12 +373,7 @@ export function SelfServiceBiTab({
           : disp.reduce((s, it) => s + it.total, 0);
       return (
         <div>
-          {isTruncated && (
-            <div className="mb-1.5 text-[11px] text-slate-500">
-              Đang hiển thị <b>Top {disp.length}</b> / {items.length} mục
-            </div>
-          )}
-          <div className="max-h-[410px] overflow-auto rounded-lg border border-slate-200">
+          <div className="max-h-[430px] overflow-auto rounded-lg border border-slate-200">
             <table className="w-full border-collapse text-xs">
               <thead className="sticky top-0 z-10 bg-slate-50">
                 <tr>
@@ -312,7 +395,7 @@ export function SelfServiceBiTab({
                 </tr>
               </thead>
               <tbody>
-                {disp.map((it) => (
+                {pg.pageItems.map((it) => (
                   <tr key={it.key} className="hover:bg-blue-50/50">
                     <td className="border-b border-slate-100 px-3 py-2 font-semibold text-slate-900">
                       {it.key}
@@ -355,6 +438,7 @@ export function SelfServiceBiTab({
               </tbody>
             </table>
           </div>
+          {renderPaginationBar(pg)}
         </div>
       );
     }
@@ -391,9 +475,14 @@ export function SelfServiceBiTab({
     }
 
     if (finalType === "pie") {
-      // Solid Pie chart: keep Top K (capped at 8 for readability) and roll remaining into "Khác" so total = 100%
-      const pieLimit = topK === "ALL" ? 8 : Math.min(topK, 8);
+      // Solid Pie chart: honor Top K (or Top 10 + Khác when ALL has > 12 items) so total = 100%
       const positiveItems = items.filter((it) => it.total > 0);
+      const pieLimit =
+        topK === "ALL"
+          ? positiveItems.length > 12
+            ? 10
+            : positiveItems.length
+          : topK;
       const grandTotal =
         positiveItems.reduce((s, it) => s + it.total, 0) || 1;
 
@@ -441,16 +530,8 @@ export function SelfServiceBiTab({
       let startDeg = 0;
 
       return (
-        <div className="flex flex-col items-center gap-2 py-2">
-          {positiveItems.length > pieLimit && topK !== 5 && (
-            <div className="text-[11px] text-slate-500">
-              Biểu đồ tròn hiển thị tối đa <b>Top {pieLimit}</b> và gộp{" "}
-              <b>{positiveItems.length - pieLimit} mục còn lại</b> thành{" "}
-              <b>Khác</b> để đảm bảo tổng đủ 100%.
-            </div>
-          )}
-          <div className="flex flex-wrap items-center justify-center gap-8 py-2">
-            <svg viewBox="0 0 260 260" className="h-[244px] w-[244px] shrink-0">
+        <div className="flex flex-wrap items-center justify-center gap-8 py-3">
+          <svg viewBox="0 0 260 260" className="h-[244px] w-[244px] shrink-0">
               {slices.length === 1 ? (
                 <circle
                   cx={cx}
@@ -532,7 +613,6 @@ export function SelfServiceBiTab({
                 </span>
               </div>
             </div>
-          </div>
         </div>
       );
     }
@@ -650,13 +730,27 @@ export function SelfServiceBiTab({
 
     if (finalType === "hbar") {
       const disp = topK === "ALL" ? items : items.slice(0, topK);
-      const mx = Math.max(...disp.map((d) => d.total), 1);
+      const pg = paginate(disp);
+      const rows = pg.pageItems;
+      const isGroupedAvg = Boolean(grp && mea.agg === "AVG");
+      const mx = Math.max(
+        ...rows.flatMap((d) =>
+          isGroupedAvg ? groups.map((g) => d.gVals[g] || 0) : [d.total]
+        ),
+        1
+      );
       const canDrill = dimX === "nganh" && !bi.drillSector;
+      const subH =
+        groups.length >= 5 ? 9 : groups.length >= 4 ? 10 : 12;
+      const subGap = 3;
+      const groupBlockH =
+        groups.length * subH + Math.max(0, groups.length - 1) * subGap;
+      const rowH = isGroupedAvg ? groupBlockH + 18 : 35;
 
       return (
         <div>
           {grp && (
-            <div className="mb-2 flex flex-wrap gap-3 text-xs text-slate-600">
+            <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-slate-600">
               {groups.map((g, gi) => (
                 <span key={g} className="inline-flex items-center gap-1.5">
                   <span
@@ -671,11 +765,11 @@ export function SelfServiceBiTab({
             </div>
           )}
           <svg
-            viewBox={`0 0 695 ${16 + disp.length * 35}`}
+            viewBox={`0 0 695 ${16 + rows.length * rowH}`}
             className="block h-auto w-full overflow-visible"
           >
-            {disp.map((it, i) => {
-              const y = 10 + i * 35;
+            {rows.map((it, i) => {
+              const y = 10 + i * rowH;
               const bw = Math.max(8, (it.total / mx) * 390);
               const sumG =
                 Object.values(it.gVals).reduce((a, b) => a + b, 0) || 1;
@@ -686,8 +780,8 @@ export function SelfServiceBiTab({
                   key={it.key}
                   className={
                     canDrill
-                      ? "cursor-pointer transition-opacity hover:opacity-85"
-                      : "transition-opacity hover:opacity-85"
+                      ? "cursor-pointer transition-opacity hover:opacity-90"
+                      : "transition-opacity hover:opacity-90"
                   }
                   onClick={() => {
                     if (canDrill) {
@@ -712,84 +806,192 @@ export function SelfServiceBiTab({
                   }
                   onMouseLeave={() => setTooltip(null)}
                 >
+                  {isGroupedAvg && i > 0 && (
+                    <line
+                      x1={4}
+                      y1={y - 9}
+                      x2={690}
+                      y2={y - 9}
+                      stroke="#F1F5F9"
+                      strokeWidth={1}
+                    />
+                  )}
                   <text
                     x={4}
-                    y={y + 15}
+                    y={isGroupedAvg ? y + groupBlockH / 2 - 2 : y + 15}
                     fontSize={10.8}
                     fontWeight={600}
                     fill="#1E293B"
                   >
                     {String(it.key).slice(0, 26)}
                   </text>
+                  {isGroupedAvg && (
+                    <text
+                      x={4}
+                      y={y + groupBlockH / 2 + 12}
+                      fontSize={9.5}
+                      fontWeight={500}
+                      fill="#64748B"
+                      className="tabular-nums"
+                    >
+                      TB chung: {fmtM(it.total)} {mea.unit}
+                    </text>
+                  )}
+
                   {grp && mea.agg !== "AVG" ? (
+                    <>
+                      {groups.map((g, gi) => {
+                        const gv = it.gVals[g] || 0;
+                        const sw = (gv / sumG) * bw;
+                        const rx = cx;
+                        cx += sw;
+                        return (
+                          <rect
+                            key={g}
+                            x={rx}
+                            y={y}
+                            width={sw}
+                            height={22}
+                            fill={SERIES_COLORS[gi % SERIES_COLORS.length]}
+                            onMouseMove={(e) => {
+                              e.stopPropagation();
+                              setTooltip({
+                                x: e.clientX,
+                                y: e.clientY,
+                                title: `${it.key} · ${g}`,
+                                value: `${fmtM(gv)} ${mea.unit}`,
+                                sub: `Tổng: ${fmtM(it.total)} ${mea.unit}${
+                                  canDrill
+                                    ? " · Click để xem chi tiết tỉnh/thành"
+                                    : ""
+                                }`,
+                              });
+                            }}
+                          />
+                        );
+                      })}
+                      <text
+                        x={208 + bw}
+                        y={y + 15}
+                        fontSize={11}
+                        fontWeight={700}
+                        fill="#0F172A"
+                        className="tabular-nums"
+                      >
+                        {fmtM(it.total)}
+                      </text>
+                    </>
+                  ) : isGroupedAvg ? (
                     groups.map((g, gi) => {
-                      const sw = ((it.gVals[g] || 0) / sumG) * bw;
-                      const rx = cx;
-                      cx += sw;
+                      const gv = it.gVals[g] || 0;
+                      const gbw = gv > 0 ? Math.max(4, (gv / mx) * 390) : 0;
+                      const gy = y + gi * (subH + subGap);
                       return (
-                        <rect
+                        <g
                           key={g}
-                          x={rx}
-                          y={y}
-                          width={sw}
-                          height={22}
-                          fill={SERIES_COLORS[gi % SERIES_COLORS.length]}
-                        />
+                          onMouseMove={(e) => {
+                            e.stopPropagation();
+                            setTooltip({
+                              x: e.clientX,
+                              y: e.clientY,
+                              title: `${it.key} · ${g}`,
+                              value: `${fmtM(gv)} ${mea.unit}`,
+                              sub: `TB chung: ${fmtM(it.total)} ${mea.unit}${
+                                canDrill
+                                  ? " · Click để xem chi tiết tỉnh/thành"
+                                  : ""
+                              }`,
+                            });
+                          }}
+                        >
+                          <rect
+                            x={200}
+                            y={gy}
+                            width={480}
+                            height={subH + subGap}
+                            fill="transparent"
+                          />
+                          <rect
+                            x={200}
+                            y={gy}
+                            width={gbw}
+                            height={subH}
+                            rx={2.5}
+                            fill={SERIES_COLORS[gi % SERIES_COLORS.length]}
+                          />
+                          <text
+                            x={206 + gbw}
+                            y={gy + subH - 1}
+                            fontSize={9.2}
+                            fontWeight={600}
+                            fill="#334155"
+                            className="tabular-nums"
+                          >
+                            {fmtM(gv)}
+                          </text>
+                        </g>
                       );
                     })
                   ) : (
-                    <rect
-                      x={200}
-                      y={y}
-                      width={bw}
-                      height={22}
-                      rx={4}
-                      fill="#1D4ED8"
-                    />
+                    <>
+                      <rect
+                        x={200}
+                        y={y}
+                        width={bw}
+                        height={22}
+                        rx={4}
+                        fill="#1D4ED8"
+                      />
+                      <text
+                        x={208 + bw}
+                        y={y + 15}
+                        fontSize={11}
+                        fontWeight={700}
+                        fill="#0F172A"
+                        className="tabular-nums"
+                      >
+                        {fmtM(it.total)}
+                      </text>
+                    </>
                   )}
-                  <text
-                    x={208 + bw}
-                    y={y + 15}
-                    fontSize={11}
-                    fontWeight={700}
-                    fill="#0F172A"
-                    className="tabular-nums"
-                  >
-                    {fmtM(it.total)}
-                  </text>
                 </g>
               );
             })}
           </svg>
+          {renderPaginationBar(pg)}
         </div>
       );
     }
 
     // Vertical Bar (vbar)
     const disp = topK === "ALL" ? items : items.slice(0, topK);
+    const pg = paginate(disp);
+    const rows = pg.pageItems;
     const pad = { top: 24, right: 16, bottom: 72, left: 72 };
-    const W = Math.max(760, pad.left + pad.right + disp.length * 64);
+    const W = 760;
     const H = 315;
     const cw = W - pad.left - pad.right;
     const ch = H - pad.top - pad.bottom;
     const isGroupedAvg = Boolean(grp && mea.agg === "AVG");
     const mx =
       Math.max(
-        ...disp.flatMap((d) =>
+        ...rows.flatMap((d) =>
           isGroupedAvg
             ? groups.map((g) => d.gVals[g] || 0)
             : [d.total]
         ),
         1
       ) * 1.15;
-    const sl = cw / Math.max(disp.length, 1);
-    const bw = Math.min(46, sl * 0.62);
+    const sl = cw / Math.max(rows.length, 1);
+    const bw = isGroupedAvg
+      ? Math.min(56, sl * 0.78)
+      : Math.min(46, sl * 0.62);
     const canDrill = dimX === "nganh" && !bi.drillSector;
 
     return (
       <div>
         {grp && (
-          <div className="mb-2 flex flex-wrap gap-3 text-xs text-slate-600">
+          <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-slate-600">
             {groups.map((g, gi) => (
               <span key={g} className="inline-flex items-center gap-1.5">
                 <span
@@ -803,12 +1005,7 @@ export function SelfServiceBiTab({
             ))}
           </div>
         )}
-        <div className="overflow-x-auto">
-          <svg
-            viewBox={`0 0 ${W} ${H}`}
-            style={{ minWidth: W > 760 ? `${W}px` : undefined }}
-            className="block h-auto w-full overflow-visible"
-          >
+        <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full overflow-visible">
           {[0, 1, 2, 3, 4].map((k) => {
             const v = (mx * k) / 4;
             const y = pad.top + ch - (v / mx) * ch;
@@ -834,7 +1031,7 @@ export function SelfServiceBiTab({
               </g>
             );
           })}
-          {disp.map((it, i) => {
+          {rows.map((it, i) => {
             const x = pad.left + i * sl + (sl - bw) / 2;
             const bh = Math.max(3, (it.total / mx) * ch);
             const y = pad.top + ch - bh;
@@ -852,8 +1049,8 @@ export function SelfServiceBiTab({
                 key={it.key}
                 className={
                   canDrill
-                    ? "cursor-pointer transition-opacity hover:opacity-85"
-                    : "transition-opacity hover:opacity-85"
+                    ? "cursor-pointer transition-opacity hover:opacity-90"
+                    : "transition-opacity hover:opacity-90"
                 }
                 onClick={() => {
                   if (canDrill) {
@@ -880,7 +1077,8 @@ export function SelfServiceBiTab({
               >
                 {grp && mea.agg !== "AVG" ? (
                   groups.map((g, gi) => {
-                    const sh = ((it.gVals[g] || 0) / sumG) * bh;
+                    const gv = it.gVals[g] || 0;
+                    const sh = (gv / sumG) * bh;
                     curBottom -= sh;
                     return (
                       <rect
@@ -890,6 +1088,20 @@ export function SelfServiceBiTab({
                         width={bw}
                         height={Math.max(0, sh)}
                         fill={SERIES_COLORS[gi % SERIES_COLORS.length]}
+                        onMouseMove={(e) => {
+                          e.stopPropagation();
+                          setTooltip({
+                            x: e.clientX,
+                            y: e.clientY,
+                            title: `${it.key} · ${g}`,
+                            value: `${fmtM(gv)} ${mea.unit}`,
+                            sub: `Tổng: ${fmtM(it.total)} ${mea.unit}${
+                              canDrill
+                                ? " · Click để xem chi tiết tỉnh/thành"
+                                : ""
+                            }`,
+                          });
+                        }}
                       />
                     );
                   })
@@ -911,6 +1123,20 @@ export function SelfServiceBiTab({
                           height={gbh}
                           rx={2}
                           fill={SERIES_COLORS[gi % SERIES_COLORS.length]}
+                          onMouseMove={(e) => {
+                            e.stopPropagation();
+                            setTooltip({
+                              x: e.clientX,
+                              y: e.clientY,
+                              title: `${it.key} · ${g}`,
+                              value: `${fmtM(gv)} ${mea.unit}`,
+                              sub: `TB chung: ${fmtM(it.total)} ${mea.unit}${
+                                canDrill
+                                  ? " · Click để xem chi tiết tỉnh/thành"
+                                  : ""
+                              }`,
+                            });
+                          }}
                         />
                       );
                     });
@@ -932,8 +1158,8 @@ export function SelfServiceBiTab({
               </g>
             );
           })}
-          </svg>
-        </div>
+        </svg>
+        {renderPaginationBar(pg)}
       </div>
     );
   };

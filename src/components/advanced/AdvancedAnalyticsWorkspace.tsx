@@ -6,8 +6,6 @@ import { useQuery } from "@tanstack/react-query";
 import {
   BarChart3,
   BookOpen,
-  CheckCircle2,
-  Database,
   Gauge,
   Layers,
   RefreshCw,
@@ -279,9 +277,19 @@ export function AdvancedAnalyticsWorkspace() {
 
   const handleOpenSaveModal = useCallback(() => {
     const scopeName = getScopeShortName(sim.scope);
-    setSaveName(`Giảm thuế ${sim.tax}% - ${scopeName}`);
+    const taxPrefix =
+      sim.tax > 10
+        ? `Tăng thuế ${sim.tax}%`
+        : sim.tax < 10
+          ? `Giảm thuế ${sim.tax}%`
+          : `Giữ thuế ${sim.tax}%`;
+    const ratePart =
+      sim.rate !== 0
+        ? ` & Lãi suất ${sim.rate > 0 ? `+${sim.rate}` : sim.rate}%`
+        : "";
+    setSaveName(`${taxPrefix}${ratePart} - ${scopeName}`);
     setSaveModalOpen(true);
-  }, [sim.scope, sim.tax]);
+  }, [sim.scope, sim.tax, sim.rate]);
 
   const handleConfirmSave = useCallback(() => {
     if (scenarios.length >= 3) return;
@@ -368,38 +376,20 @@ export function AdvancedAnalyticsWorkspace() {
       refetchRoe(),
       refetchNewEnt(),
     ]);
-    pushToast("Đang đồng bộ lại mốc nền từ API thật...", "info");
+    pushToast("Đang cập nhật dữ liệu...", "info");
   };
 
   return (
     <div className="space-y-4">
-      {/* Top Sub-Navigation & Live Baseline Status Banner */}
+      {/* Top Sub-Navigation Banner */}
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF4FF] px-2.5 py-0.5 text-[11px] font-bold text-[#002C8C]">
                 <Layers className="h-3.5 w-3.5" />
-                Phân tích nâng cao · PoC BI &amp; Mô phỏng
+                Phân tích nâng cao
               </span>
-
-              {baseline.source === "live" ? (
-                <span
-                  title={`Các mốc nền đã đồng bộ: ${baseline.syncedFields.join(", ")}`}
-                  className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Mốc nền API thật ({baseline.syncedFields.length} nhóm ·{" "}
-                  {baseline.syncedFields.join(", ")})
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                  <Database className="h-3.5 w-3.5" />
-                  {isSyncing
-                    ? "Đang tải mốc nền từ API..."
-                    : "Chế độ dự phòng PoC (chưa kết nối API)"}
-                </span>
-              )}
             </div>
             <h1 className="mt-1.5 text-lg font-extrabold text-slate-900">
               Khám phá đa chiều, Mô phỏng chính sách What-if &amp; So sánh kịch bản
@@ -416,7 +406,7 @@ export function AdvancedAnalyticsWorkspace() {
               <RefreshCw
                 className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`}
               />
-              Đồng bộ API
+              Cập nhật dữ liệu
             </button>
             <button
               type="button"
@@ -629,10 +619,10 @@ export function AdvancedAnalyticsWorkspace() {
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
               <div>
                 <div className="text-sm font-extrabold text-slate-900">
-                  Giả định mô hình (What-if &amp; Dữ liệu lai)
+                  Giả định mô hình What-if
                 </div>
                 <div className="text-[11.5px] text-slate-500">
-                  Phương án B: Neo mốc nền từ API thật + Công thức LAG_12
+                  Tham số mốc cơ sở &amp; Công thức độ trễ LAG_12
                 </div>
               </div>
               <button
@@ -647,17 +637,9 @@ export function AdvancedAnalyticsWorkspace() {
             <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs leading-relaxed text-slate-700">
               <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5">
                 <div className="font-extrabold text-blue-950">
-                  1. Nguồn dữ liệu mốc nền hiện đang dùng
+                  1. Thông số mốc cơ sở (Baseline)
                 </div>
                 <ul className="mt-1.5 list-disc space-y-1 pl-4">
-                  <li>
-                    Trạng thái:{" "}
-                    <b>
-                      {baseline.source === "live"
-                        ? `Đang đồng bộ từ API testskdn.dkkd.gov.vn (${baseline.syncedFields.join(", ")})`
-                        : "Dự phòng PoC tĩnh (khi API không phản hồi)"}
-                    </b>
-                  </li>
                   <li>
                     Tổng DN đang hoạt động gốc:{" "}
                     <b className="tabular-nums">
@@ -673,11 +655,6 @@ export function AdvancedAnalyticsWorkspace() {
                   <li>
                     ROE mốc gốc:{" "}
                     <b className="tabular-nums">{fmtDec(baseline.baseRoe)}%</b>
-                  </li>
-                  <li>
-                    Dữ liệu F2 BI: 1.700 dòng (5 năm × 34 tỉnh × 10 ngành dẫn
-                    đầu) được cân chỉnh theo trọng số 34 tỉnh &amp; 20 ngành từ
-                    API, nội suy phần cắt chéo đa chiều trên trình duyệt.
                   </li>
                 </ul>
               </div>
