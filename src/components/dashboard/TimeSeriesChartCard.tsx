@@ -1,7 +1,12 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import type { TimeSeriesBlock, TimeSeriesSeries } from "@/lib/types";
-import { Info } from "lucide-react";
+import {
+  BarChart3,
+  Info,
+  LineChart as LineChartIcon,
+} from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -40,6 +45,12 @@ export function TimeSeriesChartCard({
   onlyNational = false,
   showBarLabels,
 }: TimeSeriesChartCardProps) {
+  const [chartVariant, setChartVariant] = useState<"bar" | "line">(variant);
+
+  useEffect(() => {
+    setChartVariant(variant);
+  }, [variant]);
+
   const rawSeries: TimeSeriesSeries[] = block
     ? block.benchmark
       ? [...(block.series ?? []), block.benchmark]
@@ -101,15 +112,45 @@ export function TimeSeriesChartCard({
             </p>
           )}
         </div>
-        {block.formula && (
-          <span
-            title={block.formula}
-            className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-[11px] text-slate-600 cursor-help shrink-0"
-          >
-            <Info className="h-3 w-3" />
-            Công thức
-          </span>
-        )}
+        <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+          <div className="inline-flex rounded-md border border-slate-200 bg-slate-100 p-0.5">
+            <button
+              type="button"
+              onClick={() => setChartVariant("bar")}
+              title="Xem dạng cột"
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                chartVariant === "bar"
+                  ? "bg-white text-[#002C8C] shadow-sm"
+                  : "text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <BarChart3 className="h-3 w-3" />
+              Cột
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartVariant("line")}
+              title="Xem dạng đường"
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                chartVariant === "line"
+                  ? "bg-white text-[#002C8C] shadow-sm"
+                  : "text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              <LineChartIcon className="h-3 w-3" />
+              Đường
+            </button>
+          </div>
+          {block.formula && (
+            <span
+              title={block.formula}
+              className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 text-[11px] text-slate-600 cursor-help"
+            >
+              <Info className="h-3 w-3" />
+              Công thức
+            </span>
+          )}
+        </div>
       </div>
 
       {/* CAGR badges */}
@@ -142,7 +183,7 @@ export function TimeSeriesChartCard({
 
       <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
-          {variant === "bar" ? (
+          {chartVariant === "bar" ? (
             <BarChart
               data={chartData}
               margin={{ top: 20, right: 16, left: 0, bottom: 4 }}

@@ -179,7 +179,7 @@ export const DEFAULT_BASELINE: LiveBaselineConfig = {
   totalProvinceWeight: TOTAL_PW,
   sectors: SECTORS_20,
   sectorWeights: SECTOR_W,
-  topSectors: SECTORS_20.slice(0, 10),
+  topSectors: [...SECTORS_20],
   annualNewByYear: {
     2021: 116763,
     2022: 147896,
@@ -259,10 +259,10 @@ export function buildLiveBaseline(input: {
   const totalProvinceWeight =
     provinces.reduce((s, p) => s + p.w, 0) || TOTAL_PW;
 
-  // 2. Calibrate sector weights & top 10 sectors from live industryRanking
+  // 2. Calibrate sector weights & all sectors from live industryRanking
   let sectorWeights: Record<string, number> = { ...SECTOR_W };
   let sectors = [...SECTORS_20];
-  let topSectors = SECTORS_20.slice(0, 10);
+  let topSectors = [...SECTORS_20];
   if (input.industryRanking?.items?.length) {
     const valid = input.industryRanking.items.filter(
       (it) => it.industryName && it.value > 0
@@ -276,7 +276,7 @@ export function buildLiveBaseline(input: {
       sectorWeights = { ...SECTOR_W, ...liveWeights };
       const sorted = [...valid].sort((a, b) => b.value - a.value);
       sectors = sorted.map((it) => it.industryName);
-      topSectors = sorted.slice(0, 10).map((it) => it.industryName);
+      topSectors = sorted.map((it) => it.industryName);
       syncedFields.push(`${valid.length} ngành VSIC`);
     }
   }
@@ -503,7 +503,7 @@ export function buildBiDataset(
             (
               (2.4 +
                 Math.min(3.5, p.w * 0.14) +
-                si * 0.18 +
+                (si % 10) * 0.18 +
                 yi * 0.28 +
                 (h - 0.45) * 1.6) *
               clamp(roeScale, 0.4, 2.5)
@@ -513,7 +513,7 @@ export function buildBiDataset(
             (
               (1.2 +
                 Math.min(1.6, p.w * 0.06) +
-                si * 0.09 +
+                (si % 10) * 0.09 +
                 yi * 0.12 +
                 (h - 0.45) * 0.7) *
               clamp(roeScale, 0.4, 2.5)

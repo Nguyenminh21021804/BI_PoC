@@ -38,8 +38,28 @@ export function BusinessReportsDashboard() {
 
   const activeTab = normalizeTab(searchParams.get("tab"));
   const rawTinh = searchParams.get("tinh");
-  const province = rawTinh === null ? "83" : rawTinh === "all" ? "" : rawTinh;
+  const selectedProvinces: string[] =
+    rawTinh === null
+      ? ["83"]
+      : rawTinh === "all" || rawTinh.trim() === ""
+        ? []
+        : Array.from(
+            new Set(
+              rawTinh
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean)
+            )
+          ).slice(0, 5);
+  const province = selectedProvinces[0] ?? "";
+  const includeNational = searchParams.get("caNuoc") !== "0";
   const year = Number(searchParams.get("nam") ?? "2024") || 2024;
+  const rawTuNam = searchParams.get("tuNam");
+  const parsedFromYear = rawTuNam ? Number(rawTuNam) : NaN;
+  const fromYear =
+    Number.isFinite(parsedFromYear) && parsedFromYear >= 2015
+      ? Math.min(parsedFromYear, year)
+      : Math.max(2021, year - 4);
   const businessLine = searchParams.get("nganh") ?? "";
   const capitalSource = searchParams.get("von") ?? "";
   const scale = searchParams.get("quymo") ?? "";
@@ -115,6 +135,19 @@ export function BusinessReportsDashboard() {
         onTabChange={(tab) => updateParams({ tab })}
         province={province}
         onProvinceChange={(tinh) => updateParams({ tinh: tinh || "all" })}
+        selectedProvinces={selectedProvinces}
+        onSelectedProvincesChange={(list) =>
+          updateParams({ tinh: list.length > 0 ? list.slice(0, 5).join(",") : "all" })
+        }
+        includeNational={includeNational}
+        onIncludeNationalChange={(val) =>
+          updateParams({ caNuoc: val ? "" : "0" })
+        }
+        fromYear={fromYear}
+        toYear={year}
+        onYearRangeChange={(f, t) =>
+          updateParams({ tuNam: String(f), nam: String(t) })
+        }
         year={year}
         onYearChange={(nam) => updateParams({ nam: String(nam) })}
         businessLine={businessLine}
@@ -158,7 +191,11 @@ export function BusinessReportsDashboard() {
       {activeTab === "tai-chinh" && (
         <FinancialTab
           year={year}
+          fromYear={fromYear}
           province={province}
+          selectedProvinces={selectedProvinces}
+          includeNational={includeNational}
+          provincesList={provinces}
           businessLine={businessLine}
           capitalSource={capitalSource}
           scale={scale}
@@ -169,6 +206,9 @@ export function BusinessReportsDashboard() {
         <NonFinancialTab
           year={year}
           province={province}
+          selectedProvinces={selectedProvinces}
+          includeNational={includeNational}
+          provincesList={provinces}
           businessLine={businessLine}
           capitalSource={capitalSource}
           scale={scale}

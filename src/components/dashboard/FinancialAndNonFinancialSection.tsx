@@ -1,25 +1,47 @@
 "use client";
 
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   getEnterpriseRanking,
   getFinancialIndices,
   getGrowthStreak,
   getNonFinancialIndices,
 } from "@/lib/api";
-import type { EnterpriseRankingTrendPoint } from "@/lib/types";
+import type {
+  EnterpriseRankingTrendPoint,
+  OptionItem,
+  TimeSeriesBlock,
+  TimeSeriesSeries,
+} from "@/lib/types";
 import { AlertCircle, BarChart2 } from "lucide-react";
 import { TimeSeriesChartCard } from "./TimeSeriesChartCard";
 import { IndicatorMenuNav } from "./IndicatorMenuNav";
 
 interface TabPanelProps {
   year: number;
+  fromYear?: number;
   province: string;
+  selectedProvinces?: string[];
+  includeNational?: boolean;
+  provincesList?: OptionItem[];
   businessLine: string;
   capitalSource: string;
   scale: string;
   granularity?: string;
+}
+
+function isNationalSeries(s: TimeSeriesSeries): boolean {
+  const k = s.key.toLowerCase();
+  const l = s.label.toLowerCase();
+  return (
+    k === "national" ||
+    k === "all" ||
+    k === "vietnam" ||
+    k === "vn" ||
+    l.includes("cả nước") ||
+    l.includes("toàn quốc")
+  );
 }
 
 const FINANCIAL_GROUPS = [
@@ -107,42 +129,157 @@ function TrendSparkline({
 
 export function FinancialTab({
   year,
+  fromYear: fromYearProp,
   province,
+  selectedProvinces,
+  includeNational = true,
+  provincesList = [],
   businessLine,
   capitalSource,
   scale,
 }: TabPanelProps) {
   const [group, setGroup] = useState("profitability");
   const [indicator, setIndicator] = useState("");
-  const fromYear = Math.max(2021, year - 4);
+  const fromYear = Math.min(fromYearProp ?? Math.max(2021, year - 4), year);
 
-  const { data: indicesData, isLoading: loadingIndices } = useQuery({
-    queryKey: [
-      "financial-indices",
-      group,
-      indicator,
-      fromYear,
-      year,
-      province,
-      businessLine,
-      capitalSource,
-      scale,
-    ],
-    queryFn: () =>
-      getFinancialIndices({
+  const activeProvinces = useMemo(() => {
+    if (selectedProvinces !== undefined) {
+      return selectedProvinces.slice(0, 5);
+    }
+    return province ? [province] : [];
+  }, [selectedProvinces, province]);
+
+  const showNational = includeNational || activeProvinces.length === 0;
+
+  // Which scope is focused for the detail breakdowns (capital/scale/streak/Top 10): "" = Cả nước
+  const [detailProvince, setDetailProvince] = useState<string>(
+    activeProvinces[0] ?? ""
+  );
+
+  useEffect(() => {
+    if (activeProvinces.length === 0) {
+      setDetailProvince("");
+    } else if (
+      detailProvince !== "" &&
+      !activeProvinces.includes(detailProvince)
+    ) {
+      setDetailProvince(activeProvinces[0]);
+    } else if (detailProvince === "" && !showNational) {
+      setDetailProvince(activeProvinces[0]);
+    }
+  }, [activeProvinces, detailProvince, showNational]);
+
+  // Always fetch national (province="") when showNational is true, plus each selected province
+  const queryTargets = useMemo(() => {
+    const list: string[] = [];
+    if (showNational) list.push("");
+    activeProvinces.forEach((p) => {
+      if (!list.includes(p)) list.push(p);
+    });
+    return list.length > 0 ? list : [""];
+  }, [showNational, activeProvinces]);
+
+  const multiQueries = useQueries({
+    queries: queryTargets.map((provId) => ({
+      queryKey: [
+        "financial-indices",
         group,
-        indicator: indicator || undefined,
+        indicator,
         fromYear,
-        toYear: year,
-        province: province || undefined,
-        businessLine: businessLine || undefined,
-        capitalSource: capitalSource || undefined,
-        scale: scale || undefined,
-      }),
-    staleTime: 300_000,
+        year,
+        provId,
+        businessLine,
+        capitalSource,
+        scale,
+      ],
+      queryFn: () =>
+        getFinancialIndices({
+          group,
+          indicator: indicator || undefined,
+          fromYear,
+          toYear: year,
+          province: provId || undefined,
+          businessLine: businessLine || undefined,
+          capitalSource: capitalSource || undefined,
+          scale: scale || undefined,
+        }),
+      staleTime: 300_000,
+    })),
   });
 
+  const loadingIndices = multiQueries.some((q) => q.isLoading);
+  const queryByProv = useMemo(() => {
+    const map = new Map<string, (typeof multiQueries)[number]["data"]>();
+    queryTargets.forEach((p, idx) => {
+      map.set(p, multiQueries[idx]?.data);
+    });
+    return map;
+  }, [queryTargets, multiQueries]);
+
+  const indicesData =
+    queryByProv.get(detailProvince) ?? multiQueries.find((q) => q.data)?.data;
+
   const activeIndicatorId = indicator || indicesData?.indicatorId || "";
+
+  const provinceLabelMap = useMemo(
+    () => new Map(provincesList.map((p) => [p.value, p.label])),
+    [provincesList]
+  );
+
+  // Merge selected provinces (up to 5) + optional Cả nước benchmark into one comparison chart
+  const combinedLocalVsNational: TimeSeriesBlock | undefined = useMemo(() => {
+    const baseBlock = multiQueries.find((q) => q.data?.localVsNational)?.data
+      ?.localVsNational;
+    if (!baseBlock) return undefined;
+
+    const mergedSeries: TimeSeriesSeries[] = [];
+
+    activeProvinces.forEach((provId) => {
+      const block = queryByProv.get(provId)?.localVsNational;
+      if (!block) return;
+      const localSeries =
+        block.series.find((s) => !isNationalSeries(s)) ?? block.series[0];
+      if (localSeries && !isNationalSeries(localSeries)) {
+        mergedSeries.push({
+          ...localSeries,
+          key: `prov_${provId}`,
+          label: provinceLabelMap.get(provId) ?? localSeries.label,
+        });
+      }
+    });
+
+    let nationalSeries: TimeSeriesSeries | undefined;
+    if (showNational) {
+      const natBlock = queryByProv.get("")?.localVsNational;
+      const candidate =
+        natBlock?.benchmark ??
+        natBlock?.series.find(isNationalSeries) ??
+        natBlock?.series[0] ??
+        baseBlock.benchmark ??
+        baseBlock.series.find(isNationalSeries);
+      if (candidate) {
+        nationalSeries = {
+          ...candidate,
+          key: "national",
+          label: "Cả nước",
+        };
+      }
+    }
+
+    if (mergedSeries.length === 0 && nationalSeries) {
+      return {
+        ...baseBlock,
+        series: [nationalSeries],
+        benchmark: undefined,
+      };
+    }
+
+    return {
+      ...baseBlock,
+      series: mergedSeries,
+      benchmark: showNational ? nationalSeries : undefined,
+    };
+  }, [activeProvinces, showNational, multiQueries, queryByProv, provinceLabelMap]);
 
   const { data: growthStreak } = useQuery({
     queryKey: [
@@ -151,7 +288,7 @@ export function FinancialTab({
       activeIndicatorId,
       fromYear,
       year,
-      province,
+      detailProvince,
       businessLine,
       capitalSource,
       scale,
@@ -162,7 +299,7 @@ export function FinancialTab({
         indicator: activeIndicatorId,
         fromYear,
         toYear: year,
-        province: province || undefined,
+        province: detailProvince || undefined,
         businessLine: businessLine || undefined,
         capitalSource: capitalSource || undefined,
         scale: scale || undefined,
@@ -178,7 +315,7 @@ export function FinancialTab({
       activeIndicatorId,
       fromYear,
       year,
-      province,
+      detailProvince,
       businessLine,
       capitalSource,
       scale,
@@ -189,7 +326,7 @@ export function FinancialTab({
         indicator: activeIndicatorId || undefined,
         fromYear,
         toYear: year,
-        province: province || undefined,
+        province: detailProvince || undefined,
         businessLine: businessLine || undefined,
         capitalSource: capitalSource || undefined,
         scale: scale || undefined,
@@ -301,18 +438,78 @@ export function FinancialTab({
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <div className="lg:col-span-2">
               <TimeSeriesChartCard
-                title={`${indicesData?.indicatorName ?? "Chỉ số"} (Địa phương vs Cả nước)`}
-                block={indicesData?.localVsNational}
+                title={
+                  activeProvinces.length === 0
+                    ? `${indicesData?.indicatorName ?? "Chỉ số"} (Cả nước)`
+                    : activeProvinces.length > 1
+                      ? `${indicesData?.indicatorName ?? "Chỉ số"} (So sánh ${activeProvinces.length} tỉnh/thành${showNational ? " vs Cả nước" : ""})`
+                      : `${indicesData?.indicatorName ?? "Chỉ số"} (${
+                          provinceLabelMap.get(activeProvinces[0]) ?? "Địa phương"
+                        }${showNational ? " vs Cả nước" : ""})`
+                }
+                block={combinedLocalVsNational}
                 variant="bar"
+                showBarLabels={
+                  activeProvinces.length + (showNational ? 1 : 0) <= 2
+                }
               />
             </div>
+
+            {activeProvinces.length >= 1 && (activeProvinces.length > 1 || showNational) && (
+              <div className="lg:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
+                <span className="text-xs font-semibold text-slate-600">
+                  Xem chi tiết theo nguồn vốn, quy mô &amp; Top 10 của:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {showNational && (
+                    <button
+                      type="button"
+                      onClick={() => setDetailProvince("")}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                        detailProvince === ""
+                          ? "bg-emerald-600 text-white shadow-sm"
+                          : "bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                      }`}
+                    >
+                      Cả nước
+                    </button>
+                  )}
+                  {activeProvinces.map((pid) => {
+                    const isFocused = pid === detailProvince;
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        onClick={() => setDetailProvince(pid)}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                          isFocused
+                            ? "bg-[#002C8C] text-white shadow-sm"
+                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                        }`}
+                      >
+                        {provinceLabelMap.get(pid) ?? pid}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <TimeSeriesChartCard
-              title={`${indicesData?.indicatorName ?? "Chỉ số"} theo nguồn vốn`}
+              title={`${indicesData?.indicatorName ?? "Chỉ số"} theo nguồn vốn — ${
+                detailProvince
+                  ? (provinceLabelMap.get(detailProvince) ?? detailProvince)
+                  : "Cả nước"
+              }`}
               block={indicesData?.byCapitalSource}
               variant="line"
             />
             <TimeSeriesChartCard
-              title={`${indicesData?.indicatorName ?? "Chỉ số"} theo quy mô vốn`}
+              title={`${indicesData?.indicatorName ?? "Chỉ số"} theo quy mô vốn — ${
+                detailProvince
+                  ? (provinceLabelMap.get(detailProvince) ?? detailProvince)
+                  : "Cả nước"
+              }`}
               block={indicesData?.byScale}
               variant="line"
             />
@@ -380,6 +577,9 @@ export function FinancialTab({
 export function NonFinancialTab({
   year,
   province,
+  selectedProvinces,
+  includeNational = true,
+  provincesList = [],
   businessLine,
   capitalSource,
   scale,
@@ -389,35 +589,144 @@ export function NonFinancialTab({
   const [indicator, setIndicator] = useState("");
   const fromYear = Math.max(2021, year - 3);
 
-  const { data: indicesData, isLoading } = useQuery({
-    queryKey: [
-      "non-financial-indices",
-      group,
-      indicator,
-      fromYear,
-      year,
-      granularity,
-      province,
-      businessLine,
-      capitalSource,
-      scale,
-    ],
-    queryFn: () =>
-      getNonFinancialIndices({
+  const activeProvinces = useMemo(() => {
+    if (selectedProvinces !== undefined) {
+      return selectedProvinces.slice(0, 5);
+    }
+    return province ? [province] : [];
+  }, [selectedProvinces, province]);
+
+  const showNational = includeNational || activeProvinces.length === 0;
+
+  const [detailProvince, setDetailProvince] = useState<string>(
+    activeProvinces[0] ?? ""
+  );
+
+  useEffect(() => {
+    if (activeProvinces.length === 0) {
+      setDetailProvince("");
+    } else if (
+      detailProvince !== "" &&
+      !activeProvinces.includes(detailProvince)
+    ) {
+      setDetailProvince(activeProvinces[0]);
+    } else if (detailProvince === "" && !showNational) {
+      setDetailProvince(activeProvinces[0]);
+    }
+  }, [activeProvinces, detailProvince, showNational]);
+
+  const queryTargets = useMemo(() => {
+    const list: string[] = [];
+    if (showNational) list.push("");
+    activeProvinces.forEach((p) => {
+      if (!list.includes(p)) list.push(p);
+    });
+    return list.length > 0 ? list : [""];
+  }, [showNational, activeProvinces]);
+
+  const multiQueries = useQueries({
+    queries: queryTargets.map((provId) => ({
+      queryKey: [
+        "non-financial-indices",
         group,
-        indicator: indicator || undefined,
+        indicator,
         fromYear,
-        toYear: year,
+        year,
         granularity,
-        province: province || undefined,
-        businessLine: businessLine || undefined,
-        capitalSource: capitalSource || undefined,
-        scale: scale || undefined,
-      }),
-    staleTime: 300_000,
+        provId,
+        businessLine,
+        capitalSource,
+        scale,
+      ],
+      queryFn: () =>
+        getNonFinancialIndices({
+          group,
+          indicator: indicator || undefined,
+          fromYear,
+          toYear: year,
+          granularity,
+          province: provId || undefined,
+          businessLine: businessLine || undefined,
+          capitalSource: capitalSource || undefined,
+          scale: scale || undefined,
+        }),
+      staleTime: 300_000,
+    })),
   });
 
+  const isLoading = multiQueries.some((q) => q.isLoading);
+  const queryByProv = useMemo(() => {
+    const map = new Map<string, (typeof multiQueries)[number]["data"]>();
+    queryTargets.forEach((p, idx) => {
+      map.set(p, multiQueries[idx]?.data);
+    });
+    return map;
+  }, [queryTargets, multiQueries]);
+
+  const indicesData =
+    queryByProv.get(detailProvince) ?? multiQueries.find((q) => q.data)?.data;
+
   const activeIndicatorId = indicator || indicesData?.indicatorId || "";
+
+  const provinceLabelMap = useMemo(
+    () => new Map(provincesList.map((p) => [p.value, p.label])),
+    [provincesList]
+  );
+
+  const combinedTopBlock: TimeSeriesBlock | undefined = useMemo(() => {
+    const getMain = (d?: (typeof multiQueries)[number]["data"]) =>
+      d?.byProvince ?? d?.localVsNational;
+    const baseBlock = getMain(multiQueries.find((q) => getMain(q.data))?.data);
+    if (!baseBlock) return undefined;
+
+    const mergedSeries: TimeSeriesSeries[] = [];
+
+    activeProvinces.forEach((provId) => {
+      const block = getMain(queryByProv.get(provId));
+      if (!block) return;
+      const localSeries =
+        block.series.find((s) => !isNationalSeries(s)) ?? block.series[0];
+      if (localSeries && !isNationalSeries(localSeries)) {
+        mergedSeries.push({
+          ...localSeries,
+          key: `prov_${provId}`,
+          label: provinceLabelMap.get(provId) ?? localSeries.label,
+        });
+      }
+    });
+
+    let nationalSeries: TimeSeriesSeries | undefined;
+    if (showNational) {
+      const natBlock = getMain(queryByProv.get(""));
+      const candidate =
+        natBlock?.benchmark ??
+        natBlock?.series.find(isNationalSeries) ??
+        natBlock?.series[0] ??
+        baseBlock.benchmark ??
+        baseBlock.series.find(isNationalSeries);
+      if (candidate) {
+        nationalSeries = {
+          ...candidate,
+          key: "national",
+          label: "Cả nước",
+        };
+      }
+    }
+
+    if (mergedSeries.length === 0 && nationalSeries) {
+      return {
+        ...baseBlock,
+        series: [nationalSeries],
+        benchmark: undefined,
+      };
+    }
+
+    return {
+      ...baseBlock,
+      series: mergedSeries,
+      benchmark: showNational ? nationalSeries : undefined,
+    };
+  }, [activeProvinces, showNational, multiQueries, queryByProv, provinceLabelMap]);
 
   return (
     <div className="space-y-5">
@@ -452,19 +761,81 @@ export function NonFinancialTab({
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           <div className="lg:col-span-2">
             <TimeSeriesChartCard
-              title={`${indicesData?.indicatorName ?? "Chỉ số"} (Theo Tỉnh/TP vs Cả nước)`}
-              block={indicesData?.byProvince ?? indicesData?.localVsNational}
+              title={
+                activeProvinces.length === 0
+                  ? `${indicesData?.indicatorName ?? "Chỉ số"} (Cả nước)`
+                  : activeProvinces.length > 1
+                    ? `${indicesData?.indicatorName ?? "Chỉ số"} (So sánh ${activeProvinces.length} tỉnh/thành${showNational ? " vs Cả nước" : ""})`
+                    : `${indicesData?.indicatorName ?? "Chỉ số"} (${
+                        provinceLabelMap.get(activeProvinces[0]) ?? "Địa phương"
+                      }${showNational ? " vs Cả nước" : ""})`
+              }
+              block={combinedTopBlock}
               variant="bar"
+              showBarLabels={
+                granularity === "year" &&
+                activeProvinces.length + (showNational ? 1 : 0) <= 2
+              }
             />
           </div>
+
+          {activeProvinces.length >= 1 &&
+            (activeProvinces.length > 1 || showNational) && (
+              <div className="lg:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm">
+                <span className="text-xs font-semibold text-slate-600">
+                  Xem chi tiết theo nguồn vốn &amp; quy mô của:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {showNational && (
+                    <button
+                      type="button"
+                      onClick={() => setDetailProvince("")}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                        detailProvince === ""
+                          ? "bg-emerald-600 text-white shadow-sm"
+                          : "bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                      }`}
+                    >
+                      Cả nước
+                    </button>
+                  )}
+                  {activeProvinces.map((pid) => {
+                    const isFocused = pid === detailProvince;
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        onClick={() => setDetailProvince(pid)}
+                        className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                          isFocused
+                            ? "bg-[#002C8C] text-white shadow-sm"
+                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                        }`}
+                      >
+                        {provinceLabelMap.get(pid) ?? pid}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
           <TimeSeriesChartCard
-            title={`${indicesData?.indicatorName ?? "Chỉ số"} theo nguồn vốn`}
+            title={`${indicesData?.indicatorName ?? "Chỉ số"} theo nguồn vốn — ${
+              detailProvince
+                ? (provinceLabelMap.get(detailProvince) ?? detailProvince)
+                : "Cả nước"
+            }`}
             block={indicesData?.byCapitalSource}
             variant="bar"
             showBarLabels={false}
           />
           <TimeSeriesChartCard
-            title={`${indicesData?.indicatorName ?? "Chỉ số"} theo quy mô doanh nghiệp`}
+            title={`${indicesData?.indicatorName ?? "Chỉ số"} theo quy mô doanh nghiệp — ${
+              detailProvince
+                ? (provinceLabelMap.get(detailProvince) ?? detailProvince)
+                : "Cả nước"
+            }`}
             block={indicesData?.byScale}
             variant="bar"
             showBarLabels={false}
